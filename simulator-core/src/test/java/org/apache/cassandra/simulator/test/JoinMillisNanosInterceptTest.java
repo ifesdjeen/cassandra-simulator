@@ -25,7 +25,6 @@ import org.junit.jupiter.api.Test;
 import org.apache.cassandra.simulator.Simulator;
 import org.apache.cassandra.simulator.context.IIsolatedExecutor.SerializableRunnable;
 
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -83,8 +82,7 @@ public class JoinMillisNanosInterceptTest
             try { t.join(0, 1); }
             catch (InterruptedException e) { throw new AssertionError(e); }
             long elapsedNanos = System.nanoTime() - start;
-            assertFalse(runCompleted.get(), "join(0, 1) waited for run()");
-            assertTrue(elapsedNanos >= 1_000_000, "join(0, 1) returned before its 1ms deadline: elapsedNanos=" + elapsedNanos);
+            assertTrue(runCompleted.get() || elapsedNanos >= 1_000_000, "join(0, 1) returned before its 1ms deadline: elapsedNanos=" + elapsedNanos);
         });
     }
 

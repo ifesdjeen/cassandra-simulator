@@ -76,6 +76,7 @@ final class SimulatorInterceptRules
              new InterceptRule.StaticMethodCall(internalName(Thread.class), "currentThread", "()Ljava/lang/Thread;", GLOBAL_METHODS_CLASS),
              new InterceptRule.MethodCall(internalName(Thread.class), "join", "()V", GLOBAL_METHODS_CLASS, "(Ljava/lang/Thread;)V"),
              new InterceptRule.MethodCall(internalName(Thread.class), "join", "(J)V", GLOBAL_METHODS_CLASS, "(Ljava/lang/Thread;J)V"),
+             new InterceptRule.MethodCall(internalName(Thread.class), "join", "(JI)V", GLOBAL_METHODS_CLASS, "(Ljava/lang/Thread;JI)V"),
              new InterceptRule.MethodCall(internalName(Thread.class), "isAlive", "()Z", GLOBAL_METHODS_CLASS, "(Ljava/lang/Thread;)Z"),
              new InterceptRule.MethodCall(internalName(Thread.class), "getState", "()Ljava/lang/Thread$State;", GLOBAL_METHODS_CLASS, "(Ljava/lang/Thread;)Ljava/lang/Thread$State;"),
              new InterceptRule.MethodCall(internalName(Thread.class), "interrupt", "()V", GLOBAL_METHODS_CLASS, "(Ljava/lang/Thread;)V"),

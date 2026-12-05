@@ -558,6 +558,15 @@ public interface InterceptorOfGlobalMethods extends InterceptorOfSystemMethods, 
             methods.join(thread, millis);
         }
 
+        // Thread#join(long,int)  [GlobalMethodTransformer, THREAD_START, INVOKEVIRTUAL]
+        public static void join(Thread thread, long millis, int nanos) throws InterruptedException
+        {
+            if (millis < 0) throw new IllegalArgumentException("timeout value is negative");
+            if (nanos < 0 || nanos > 999999) throw new IllegalArgumentException("nanosecond timeout value out of range");
+            if (nanos > 0 && millis < Long.MAX_VALUE) millis++; // same rounding as the JDK
+            methods.join(thread, millis);
+        }
+
         // Thread#isAlive()  [GlobalMethodTransformer, THREAD_START, INVOKEVIRTUAL]
         public static boolean isAlive(Thread thread)
         {
