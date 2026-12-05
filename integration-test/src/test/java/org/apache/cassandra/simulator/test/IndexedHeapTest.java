@@ -24,6 +24,8 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Random;
 
+import io.netty.util.internal.DefaultPriorityQueue;
+import io.netty.util.internal.PriorityQueueNode;
 import org.apache.cassandra.simulator.utils.IndexedHeap;
 import org.junit.jupiter.api.Test;
 
@@ -242,5 +244,64 @@ public class IndexedHeapTest
         List<Node> reversed = drain(descending);
         for (int i = 0; i < 19; ++i)
             assertSame(nodes.get(19 - i), reversed.get(i));
+    }
+
+    /**
+     * Runs one seeded sequence of add, poll and remove, with many equal keys, against IndexedHeap and
+     * Netty's DefaultPriorityQueue side by side, and requires the same array order after every step.
+     */
+    @Test
+    public void matchesNettyArrayOrder()
+    {
+        class Both extends Node implements PriorityQueueNode
+        {
+            int nettyIndex = INDEX_NOT_IN_QUEUE;
+
+            Both(int key, String name)
+            {
+                super(key, name);
+            }
+
+            @Override
+            public int priorityQueueIndex(DefaultPriorityQueue<?> queue)
+            {
+                return nettyIndex;
+            }
+
+            @Override
+            public void priorityQueueIndex(DefaultPriorityQueue<?> queue, int i)
+            {
+                nettyIndex = i;
+            }
+        }
+
+        IndexedHeap<Node> heap = new IndexedHeap<>(BY_KEY, 2);
+        DefaultPriorityQueue<Both> netty = new DefaultPriorityQueue<>(BY_KEY::compare, 2);
+        List<Both> present = new ArrayList<>();
+        Random random = new Random(3);
+        for (int i = 0; i < 5000; ++i)
+        {
+            int op = random.nextInt(4);
+            if (present.isEmpty() || op < 2)
+            {
+                Both node = new Both(random.nextInt(8), "n" + i);
+                node.addTo(heap);
+                netty.add(node);
+                present.add(node);
+            }
+            else if (op == 2)
+            {
+                Node polled = heap.poll();
+                assertSame(netty.poll(), polled);
+                present.remove(polled);
+            }
+            else
+            {
+                Both node = present.remove(random.nextInt(present.size()));
+                assertTrue(heap.remove(node));
+                assertTrue(netty.removeTyped(node));
+            }
+            assertEquals(new ArrayList<Node>(netty), new ArrayList<>(heap));
+        }
     }
 }
