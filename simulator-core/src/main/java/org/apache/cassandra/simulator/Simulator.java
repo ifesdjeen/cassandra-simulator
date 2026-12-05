@@ -108,8 +108,7 @@ public class Simulator implements AutoCloseable
     private final Debug debug;
     private final ClassLoader classLoader;
     private final ThreadGroup threadGroup;
-    // TODO: this should be improved; rather than storing the prefix here, we should instead store the policy
-    private final String classTransformationPrefix;
+    private final ClassTransformationPolicy classTransformationPolicy;
     private final AtomicReference<Throwable> firstUncaught = new AtomicReference<>();
     private final float monitorDelayChance;
     private final Set<InterceptRule> customRules = new LinkedHashSet<>();
@@ -170,8 +169,24 @@ public class Simulator implements AutoCloseable
      */
     public Simulator(long seed, float monitorDelayChance, boolean captureParks, String classTransformationPrefix)
     {
+        this(seed, monitorDelayChance, captureParks,
+             new ClassTransformationPolicy.Default(Objects.requireNonNull(classTransformationPrefix, "classTransformationPrefix")));
+    }
+
+    /**
+     * Create a simulator that transforms the classes selected by the given policy.
+     *
+     * @param seed                       deterministic seed for the random source
+     * @param monitorDelayChance         probability (0.0-1.0) of injecting a scheduling-point delay
+     *                                   before each {@code synchronized} block entry
+     * @param captureParks               when {@code true}, the JVM stack trace is captured at every
+     *                                   simulated park/wait call-site
+     * @param classTransformationPolicy  selects the transformations applied to each loaded class
+     */
+    public Simulator(long seed, float monitorDelayChance, boolean captureParks, ClassTransformationPolicy classTransformationPolicy)
+    {
         this.monitorDelayChance = monitorDelayChance;
-        this.classTransformationPrefix = Objects.requireNonNull(classTransformationPrefix, "classTransformationPrefix");
+        this.classTransformationPolicy = Objects.requireNonNull(classTransformationPolicy, "classTransformationPolicy");
         ClassLoader cl = getClass().getClassLoader();
         ClassLoader systemClassLoader = ClassLoader.getSystemClassLoader();
         if (cl != null && cl != systemClassLoader)
@@ -740,7 +755,7 @@ public class Simulator implements AutoCloseable
             (className, fieldName) -> null,
             ClassLoader.getSystemClassLoader(),
             name -> false,
-            new ClassTransformationPolicy.Default(classTransformationPrefix),
+            classTransformationPolicy,
             SimulatorInterceptRules.RULES,
             Collections.unmodifiableSet(new LinkedHashSet<>(customRules))
         );

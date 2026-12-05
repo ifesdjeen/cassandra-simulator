@@ -21,6 +21,7 @@ test {
 dependencies {
     implementation project(':simulator-context')
     implementation project(':simulator-core')
+    testImplementation project(':simulator-asm')
     testImplementation project(':test-utils')
     // only to check that IndexedHeap keeps the array order of the queue it replaced
     testImplementation 'io.netty:netty-common:4.1.130.Final'
