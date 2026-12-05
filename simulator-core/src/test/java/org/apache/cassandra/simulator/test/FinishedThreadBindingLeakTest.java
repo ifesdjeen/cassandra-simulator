@@ -10,6 +10,8 @@ import org.apache.cassandra.simulator.Simulator;
 import org.apache.cassandra.simulator.context.IIsolatedExecutor.SerializableRunnable;
 import org.apache.cassandra.simulator.systems.InterceptibleThread;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -60,7 +62,54 @@ public class FinishedThreadBindingLeakTest
                 // ORACLE: no entries should remain for finished, un-joined threads
                 int bindingsSize;
                 synchronized (methods) { bindingsSize = bindings.size(); }
-                assertTrue(bindingsSize < N, "bindings leaked: bindingsSize == " + bindingsSize + " after " + N + " threads finished");
+                assertEquals(0, bindingsSize, "bindings leaked: bindingsSize == " + bindingsSize + " after " + N + " threads finished");
+
+                // a finished thread still reports TERMINATED once unbound, and join returns at once
+                Thread finished = new Thread(() -> {});
+                finished.start();
+                finished.join();
+                assertEquals(Thread.State.TERMINATED, finished.getState());
+                assertFalse(finished.isAlive());
+                finished.join();
+                synchronized (methods) { assertTrue(bindings.isEmpty()); }
+            }
+            catch (ReflectiveOperationException | InterruptedException e)
+            {
+                throw new AssertionError(e);
+            }
+        });
+    }
+
+    @Test
+    void parkedJoinerWakesAndBindingIsReleased()
+    {
+        Simulator.simulate(42L, "org/apache/cassandra/simulator/test/", (SerializableRunnable) () -> {
+            try
+            {
+                Object methods = ((InterceptibleThread) Thread.currentThread()).interceptorOfGlobalMethods();
+                CountDownLatch release = new CountDownLatch(1);
+                Thread worker = new Thread(() -> {
+                    try { release.await(); }
+                    catch (InterruptedException e) { throw new AssertionError(e); }
+                });
+                worker.start();
+                CountDownLatch joined = new CountDownLatch(1);
+                Thread joiner = new Thread(() -> {
+                    try { worker.join(); joined.countDown(); }
+                    catch (InterruptedException e) { throw new AssertionError(e); }
+                });
+                joiner.start();
+                Thread.sleep(10);
+                assertTrue(worker.isAlive());
+                release.countDown();
+                joined.await();
+                joiner.join();
+                assertEquals(Thread.State.TERMINATED, worker.getState());
+
+                Field f = methods.getClass().getDeclaredField("bindings");
+                f.setAccessible(true);
+                Map<?, ?> bindings = (Map<?, ?>) f.get(methods);
+                synchronized (methods) { assertTrue(bindings.isEmpty()); }
             }
             catch (ReflectiveOperationException | InterruptedException e)
             {

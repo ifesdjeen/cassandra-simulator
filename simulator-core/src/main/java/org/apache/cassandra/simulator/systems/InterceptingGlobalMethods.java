@@ -20,10 +20,13 @@ package org.apache.cassandra.simulator.systems;
 
 import java.lang.System.Logger;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.WeakHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -56,6 +59,8 @@ public class InterceptingGlobalMethods extends InterceptingMonitors implements I
     // application threads started by transformed code, and the carriers that run them
     private final Map<Thread, Binding> bindings = new IdentityHashMap<>();
     private final Map<Thread, Thread> running = new IdentityHashMap<>();
+    // application threads whose run has returned; weak so finished threads are not retained
+    private final Set<Thread> terminated = Collections.newSetFromMap(new WeakHashMap<>());
 
     private static class Binding
     {
@@ -110,6 +115,11 @@ public class InterceptingGlobalMethods extends InterceptingMonitors implements I
         return Thread.currentThread() instanceof InterceptibleThread ? bindings.get(thread) : null;
     }
 
+    private synchronized boolean hasTerminated(Thread thread)
+    {
+        return Thread.currentThread() instanceof InterceptibleThread && terminated.contains(thread);
+    }
+
     private void runBound(Thread thread)
     {
         Thread carrier = Thread.currentThread();
@@ -124,10 +134,11 @@ public class InterceptingGlobalMethods extends InterceptingMonitors implements I
             synchronized (this)
             {
                 running.remove(carrier);
-                Binding binding = bindings.get(thread);
+                Binding binding = bindings.remove(thread);
                 binding.terminated = true;
                 joiners = new ArrayList<>(binding.joiners);
                 binding.joiners.clear();
+                terminated.add(thread);
             }
             for (Thread joiner : joiners)
                 InterceptibleThread.unpark(joiner);
@@ -158,6 +169,8 @@ public class InterceptingGlobalMethods extends InterceptingMonitors implements I
         Binding binding = binding(thread);
         if (binding == null)
         {
+            if (hasTerminated(thread))
+                return;
             thread.join(millis);
             return;
         }
@@ -166,7 +179,8 @@ public class InterceptingGlobalMethods extends InterceptingMonitors implements I
             throw new IllegalArgumentException("timeout value is negative");
 
         Thread joiner = Thread.currentThread();
-        long deadlineNanos = nanoTime() + MILLISECONDS.toNanos(millis);
+        long startNanos = nanoTime();
+        long timeoutNanos = MILLISECONDS.toNanos(millis);
         try
         {
             while (true)
@@ -188,7 +202,7 @@ public class InterceptingGlobalMethods extends InterceptingMonitors implements I
                 }
                 else
                 {
-                    long remainingNanos = deadlineNanos - nanoTime();
+                    long remainingNanos = timeoutNanos - (nanoTime() - startNanos);
                     if (remainingNanos <= 0)
                         return;
                     InterceptibleThread.parkNanos(remainingNanos);
@@ -206,7 +220,7 @@ public class InterceptingGlobalMethods extends InterceptingMonitors implements I
     {
         Binding binding = binding(thread);
         if (binding == null)
-            return thread.isAlive();
+            return !hasTerminated(thread) && thread.isAlive();
 
         synchronized (this) { return !binding.terminated; }
     }
@@ -216,7 +230,7 @@ public class InterceptingGlobalMethods extends InterceptingMonitors implements I
     {
         Binding binding = binding(thread);
         if (binding == null)
-            return thread.getState();
+            return hasTerminated(thread) ? Thread.State.TERMINATED : thread.getState();
 
         synchronized (this)
         {
