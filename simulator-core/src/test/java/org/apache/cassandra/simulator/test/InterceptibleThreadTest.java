@@ -26,13 +26,16 @@ import org.junit.jupiter.api.Test;
 
 import org.apache.cassandra.simulator.context.IIsolatedExecutor.SerializableRunnable;
 import org.apache.cassandra.simulator.systems.InterceptibleThread;
+import org.apache.cassandra.simulator.systems.InterceptorOfGlobalMethods;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Verifies that threads created inside the ASM-transformed classloader are
- * {@link InterceptibleThread} instances, confirming full instrumentation.
+ * run on {@link InterceptibleThread} carriers, confirming full instrumentation.
+ * Transformed code sees the application thread from Thread.currentThread(), so the carrier is
+ * checked through ifIntercepted(), which is not transformed.
  */
 public class InterceptibleThreadTest
 {
@@ -44,7 +47,7 @@ public class InterceptibleThreadTest
             CountDownLatch done = new CountDownLatch(1);
 
             new Thread(() -> {
-                isInterceptible[0] = Thread.currentThread() instanceof InterceptibleThread;
+                isInterceptible[0] = InterceptorOfGlobalMethods.Global.ifIntercepted() != null;
                 done.countDown();
             }, "check").start();
 
@@ -64,7 +67,7 @@ public class InterceptibleThreadTest
             for (int i = 0; i < n; i++)
             {
                 new Thread(() -> {
-                    if (Thread.currentThread() instanceof InterceptibleThread)
+                    if (InterceptorOfGlobalMethods.Global.ifIntercepted() != null)
                         intercepted.incrementAndGet();
                     done.countDown();
                 }, "t-" + i).start();

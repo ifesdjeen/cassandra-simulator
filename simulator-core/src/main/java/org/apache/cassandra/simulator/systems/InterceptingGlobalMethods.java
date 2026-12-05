@@ -19,6 +19,10 @@
 package org.apache.cassandra.simulator.systems;
 
 import java.lang.System.Logger;
+import java.util.ArrayList;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ScheduledExecutorService;
@@ -30,6 +34,7 @@ import org.apache.cassandra.simulator.RandomSource;
 import org.apache.cassandra.simulator.step.ObservableAction;
 import org.apache.cassandra.simulator.systems.InterceptedWait.CaptureSites.Capture;
 
+import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static org.apache.cassandra.simulator.SimulatorProperties.TEST_SIMULATOR_DETERMINISM_CHECK;
 import static org.apache.cassandra.simulator.SimulatorUtils.failWithOOM;
 import static org.apache.cassandra.simulator.systems.InterceptedWait.Kind.NEMESIS;
@@ -48,6 +53,21 @@ public class InterceptingGlobalMethods extends InterceptingMonitors implements I
     private final Consumer<Throwable> onUncaughtException;
     private InterceptingExecutorFactory executorFactory;
     private final AtomicInteger poolCounter = new AtomicInteger();
+    // application threads started by transformed code, and the carriers that run them
+    private final Map<Thread, Binding> bindings = new IdentityHashMap<>();
+    private final Map<Thread, Thread> running = new IdentityHashMap<>();
+
+    private static class Binding
+    {
+        final InterceptibleThread carrier;
+        final List<Thread> joiners = new ArrayList<>();
+        boolean terminated;
+
+        Binding(InterceptibleThread carrier)
+        {
+            this.carrier = carrier;
+        }
+    }
 
     public InterceptingGlobalMethods(Capture capture, LongConsumer onThreadLocalRandomCheck, Consumer<Throwable> onUncaughtException, RandomSource random)
     {
@@ -74,9 +94,136 @@ public class InterceptingGlobalMethods extends InterceptingMonitors implements I
 
         InterceptibleThread cast = (InterceptibleThread) current;
         cast.observe(ObservableAction.Kind.THREAD_STARTED, thread, null);
-        executorFactory.startThread(thread.getName(), thread,
-                                    InterceptingExecutorFactory.SystemThreadTag.NON_DAEMON,
-                                    InterceptingExecutorFactory.SimulatorThreadTag.JOB);
+        Thread carrier = executorFactory.startThread(thread.getName(), () -> runBound(thread),
+                                                     InterceptingExecutorFactory.SystemThreadTag.NON_DAEMON,
+                                                     InterceptingExecutorFactory.SimulatorThreadTag.JOB);
+        bind(thread, (InterceptibleThread) carrier);
+    }
+
+    synchronized void bind(Thread thread, InterceptibleThread carrier)
+    {
+        bindings.put(thread, new Binding(carrier));
+    }
+
+    private synchronized Binding binding(Thread thread)
+    {
+        return Thread.currentThread() instanceof InterceptibleThread ? bindings.get(thread) : null;
+    }
+
+    private void runBound(Thread thread)
+    {
+        Thread carrier = Thread.currentThread();
+        synchronized (this) { running.put(carrier, thread); }
+        try
+        {
+            thread.run();
+        }
+        finally
+        {
+            List<Thread> joiners;
+            synchronized (this)
+            {
+                running.remove(carrier);
+                Binding binding = bindings.get(thread);
+                binding.terminated = true;
+                joiners = new ArrayList<>(binding.joiners);
+                binding.joiners.clear();
+            }
+            for (Thread joiner : joiners)
+                InterceptibleThread.unpark(joiner);
+        }
+    }
+
+    @Override
+    public Thread currentThread()
+    {
+        Thread current = Thread.currentThread();
+        synchronized (this)
+        {
+            Thread thread = running.get(current);
+            return thread == null ? current : thread;
+        }
+    }
+
+    @Override
+    public Thread carrierOf(Thread thread)
+    {
+        Binding binding = binding(thread);
+        return binding == null ? thread : binding.carrier;
+    }
+
+    @Override
+    public void join(Thread thread, long millis) throws InterruptedException
+    {
+        Binding binding = binding(thread);
+        if (binding == null)
+        {
+            thread.join(millis);
+            return;
+        }
+
+        if (millis < 0)
+            throw new IllegalArgumentException("timeout value is negative");
+
+        Thread joiner = Thread.currentThread();
+        long deadlineNanos = nanoTime() + MILLISECONDS.toNanos(millis);
+        try
+        {
+            while (true)
+            {
+                synchronized (this)
+                {
+                    if (binding.terminated)
+                        return;
+                    if (!binding.joiners.contains(joiner))
+                        binding.joiners.add(joiner);
+                }
+
+                if (Thread.interrupted())
+                    throw new InterruptedException();
+
+                if (millis == 0)
+                {
+                    InterceptibleThread.park();
+                }
+                else
+                {
+                    long remainingNanos = deadlineNanos - nanoTime();
+                    if (remainingNanos <= 0)
+                        return;
+                    InterceptibleThread.parkNanos(remainingNanos);
+                }
+            }
+        }
+        finally
+        {
+            synchronized (this) { binding.joiners.remove(joiner); }
+        }
+    }
+
+    @Override
+    public boolean isAlive(Thread thread)
+    {
+        Binding binding = binding(thread);
+        if (binding == null)
+            return thread.isAlive();
+
+        synchronized (this) { return !binding.terminated; }
+    }
+
+    @Override
+    public Thread.State getState(Thread thread)
+    {
+        Binding binding = binding(thread);
+        if (binding == null)
+            return thread.getState();
+
+        synchronized (this)
+        {
+            if (binding.terminated)
+                return Thread.State.TERMINATED;
+        }
+        return binding.carrier.getState();
     }
 
     @Override

@@ -56,6 +56,24 @@ public interface InterceptorOfGlobalMethods extends InterceptorOfSystemMethods, 
      */
     void startThread(Thread thread);
 
+    /**
+     * The application thread whose run the current carrier is executing, else the current thread.
+     */
+    Thread currentThread();
+
+    /**
+     * The carrier bound to the given application thread by startThread, else the thread itself.
+     */
+    Thread carrierOf(Thread thread);
+
+    /**
+     * Thread#join(long) on an application thread, waiting in simulated time for its run to return.
+     */
+    void join(Thread thread, long millis) throws InterruptedException;
+
+    boolean isAlive(Thread thread);
+    Thread.State getState(Thread thread);
+
     ExecutorService newFixedThreadPool(int threads);
     ExecutorService newSingleThreadExecutor();
     ExecutorService newCachedThreadPool();
@@ -91,6 +109,52 @@ public interface InterceptorOfGlobalMethods extends InterceptorOfSystemMethods, 
                 ((InterceptibleThread) current).interceptorOfGlobalMethods().startThread(thread);
             else
                 thread.start();
+        }
+
+        @Override
+        public Thread currentThread()
+        {
+            Thread current = Thread.currentThread();
+            if (current instanceof InterceptibleThread)
+                return ((InterceptibleThread) current).interceptorOfGlobalMethods().currentThread();
+            return current;
+        }
+
+        @Override
+        public Thread carrierOf(Thread thread)
+        {
+            Thread current = Thread.currentThread();
+            if (current instanceof InterceptibleThread)
+                return ((InterceptibleThread) current).interceptorOfGlobalMethods().carrierOf(thread);
+            return thread;
+        }
+
+        @Override
+        public void join(Thread thread, long millis) throws InterruptedException
+        {
+            Thread current = Thread.currentThread();
+            if (current instanceof InterceptibleThread)
+                ((InterceptibleThread) current).interceptorOfGlobalMethods().join(thread, millis);
+            else
+                thread.join(millis);
+        }
+
+        @Override
+        public boolean isAlive(Thread thread)
+        {
+            Thread current = Thread.currentThread();
+            if (current instanceof InterceptibleThread)
+                return ((InterceptibleThread) current).interceptorOfGlobalMethods().isAlive(thread);
+            return thread.isAlive();
+        }
+
+        @Override
+        public Thread.State getState(Thread thread)
+        {
+            Thread current = Thread.currentThread();
+            if (current instanceof InterceptibleThread)
+                return ((InterceptibleThread) current).interceptorOfGlobalMethods().getState(thread);
+            return thread.getState();
         }
 
         @Override
@@ -474,6 +538,48 @@ public interface InterceptorOfGlobalMethods extends InterceptorOfSystemMethods, 
         public static void start(Thread thread)
         {
             methods.startThread(thread);
+        }
+
+        // Thread.currentThread()  [GlobalMethodTransformer, THREAD_START]
+        public static Thread currentThread()
+        {
+            return methods.currentThread();
+        }
+
+        // Thread#join()  [GlobalMethodTransformer, THREAD_START, INVOKEVIRTUAL]
+        public static void join(Thread thread) throws InterruptedException
+        {
+            methods.join(thread, 0);
+        }
+
+        // Thread#join(long)  [GlobalMethodTransformer, THREAD_START, INVOKEVIRTUAL]
+        public static void join(Thread thread, long millis) throws InterruptedException
+        {
+            methods.join(thread, millis);
+        }
+
+        // Thread#isAlive()  [GlobalMethodTransformer, THREAD_START, INVOKEVIRTUAL]
+        public static boolean isAlive(Thread thread)
+        {
+            return methods.isAlive(thread);
+        }
+
+        // Thread#getState()  [GlobalMethodTransformer, THREAD_START, INVOKEVIRTUAL]
+        public static Thread.State getState(Thread thread)
+        {
+            return methods.getState(thread);
+        }
+
+        // Thread#interrupt()  [GlobalMethodTransformer, THREAD_START, INVOKEVIRTUAL]
+        public static void interrupt(Thread thread)
+        {
+            methods.carrierOf(thread).interrupt();
+        }
+
+        // Thread#isInterrupted()  [GlobalMethodTransformer, THREAD_START, INVOKEVIRTUAL]
+        public static boolean isInterrupted(Thread thread)
+        {
+            return methods.carrierOf(thread).isInterrupted();
         }
 
         public static CaptureSites captureWaitSite(Thread thread)
