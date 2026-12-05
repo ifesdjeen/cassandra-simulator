@@ -29,6 +29,7 @@ import static org.apache.cassandra.simulator.asm.Flag.HASHCODE;
 import static org.apache.cassandra.simulator.asm.Flag.LOCK_SUPPORT;
 import static org.apache.cassandra.simulator.asm.Flag.MONITORS;
 import static org.apache.cassandra.simulator.asm.Flag.NEMESIS;
+import static org.apache.cassandra.simulator.asm.Flag.SYSTEM_CLOCK;
 import static org.apache.cassandra.simulator.asm.InterceptClasses.dotsToSlashes;
 
 /**
@@ -52,20 +53,28 @@ public interface ClassTransformationPolicy
         // Warn just once per class instance
         private final Set<String> warned = new HashSet<>();
 
-        public final String prefix;
-        public Default(String prefix)
+        private final String[] prefixes;
+
+        /**
+         * @param prefixes internal-name prefixes of the application classes to transform
+         */
+        public Default(String... prefixes)
         {
-            this.prefix = prefix;
+            this.prefixes = prefixes.clone();
         }
 
         @Override
         public EnumSet<Flag> configure(String internalClassName)
         {
             EnumSet<Flag> flags = EnumSet.noneOf(Flag.class);
-            if (matchesMonitors(internalClassName))
+            boolean matchesPrefix = matchesPrefix(internalClassName);
+            if (matchesPrefix)
+            {
                 flags.add(MONITORS);
+                flags.add(SYSTEM_CLOCK);
+            }
 
-            if (internalClassName.startsWith(prefix) && shouldInsertHashCode(internalClassName))
+            if (matchesPrefix && shouldInsertHashCode(internalClassName))
                 flags.add(HASHCODE);
 
             if (matchesGlobalMethods(internalClassName))
@@ -77,14 +86,19 @@ public interface ClassTransformationPolicy
             return flags;
         }
 
-        private boolean matchesMonitors(String name)
+        private boolean matchesPrefix(String name)
         {
-            return name.startsWith(prefix);
+            for (String prefix : prefixes)
+            {
+                if (name.startsWith(prefix))
+                    return true;
+            }
+            return false;
         }
 
         private boolean matchesGlobalMethods(String name)
         {
-            if (name.startsWith(prefix))
+            if (matchesPrefix(name))
                 return true;
 
             // TODO: add a rule to instrument FTL explicitly
@@ -109,7 +123,7 @@ public interface ClassTransformationPolicy
                     return false;
 
                 String parent = dotsToSlashes(sharedClass.getSuperclass().getName());
-                if (parent.startsWith(prefix))
+                if (matchesPrefix(parent))
                     return false;
 
                 try

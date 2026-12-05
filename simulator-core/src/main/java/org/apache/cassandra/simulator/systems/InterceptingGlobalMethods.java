@@ -29,7 +29,6 @@ import java.util.function.LongConsumer;
 import org.apache.cassandra.simulator.RandomSource;
 import org.apache.cassandra.simulator.step.ObservableAction;
 import org.apache.cassandra.simulator.systems.InterceptedWait.CaptureSites.Capture;
-import org.apache.cassandra.simulator.utils.Clock;
 
 import static org.apache.cassandra.simulator.SimulatorProperties.TEST_SIMULATOR_DETERMINISM_CHECK;
 import static org.apache.cassandra.simulator.SimulatorUtils.failWithOOM;
@@ -236,12 +235,12 @@ public class InterceptingGlobalMethods extends InterceptingMonitors implements I
     @Override
     public long nanoTime()
     {
-        return Clock.Global.nanoTime();
+        return SimulatedTime.Global.current().nanoTime();
     }
 
     @Override
     public long currentTimeMillis()
     {
-        return Clock.Global.currentTimeMillis();
+        return SimulatedTime.Global.current().currentTimeMillis();
     }
 }

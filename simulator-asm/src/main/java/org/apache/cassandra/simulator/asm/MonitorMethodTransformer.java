@@ -46,7 +46,6 @@ class MonitorMethodTransformer extends MethodNode
     private final ChanceSupplier monitorDelayChance;
     private final String baseName;
     private final boolean isInstanceMethod;
-    private int returnCode;
 
     int maxLocalParams; // double counts long/double to match asm spec
 
@@ -60,26 +59,10 @@ class MonitorMethodTransformer extends MethodNode
         this.monitorDelayChance = monitorDelayChance;
     }
 
-    @Override
-    public void visitInsn(int opcode)
-    {
-        switch (opcode)
-        {
-            case Opcodes.RETURN:
-            case Opcodes.ARETURN:
-            case Opcodes.IRETURN:
-            case Opcodes.FRETURN:
-            case Opcodes.LRETURN:
-            case Opcodes.DRETURN:
-                if (returnCode != 0) assert returnCode == opcode;
-                else returnCode = opcode;
-        }
-        super.visitInsn(opcode);
-    }
-
+    // taken from the descriptor, as a body that always throws has no return instruction to copy
     int returnCode()
     {
-        return returnCode;
+        return Type.getReturnType(desc).getOpcode(Opcodes.IRETURN);
     }
 
     // TODO (cleanup): this _should_ be possible to determine purely from the method signature
@@ -241,7 +224,7 @@ class MonitorMethodTransformer extends MethodNode
         Label except = new Label();
         Label end = new Label();
         reset(start, end);
-        maxStack = Math.max(maxLocalParams, returnCode == Opcodes.RETURN ? 1 : 2); // must load self or class onto stack, and return value (if any)
+        maxStack = Math.max(maxLocalParams, returnCode() == Opcodes.RETURN ? 1 : 2); // must load self or class onto stack, and return value (if any)
         ++maxLocals;
         tryCatchBlocks.add(new TryCatchBlockNode(getLabelNode(start), getLabelNode(normal), getLabelNode(except), null));
         instructions.add(getLabelNode(start));
@@ -275,7 +258,7 @@ class MonitorMethodTransformer extends MethodNode
         Label end = new Label();
         reset(start, end);
         ++maxLocals; // add a local variable slot to save any exceptions into (at maxLocalParams position)
-        maxStack = Math.max(maxLocalParams, returnCode == Opcodes.RETURN ? 2 : 3); // must load self or class onto stack, and return value (if any)
+        maxStack = Math.max(maxLocalParams, returnCode() == Opcodes.RETURN ? 2 : 3); // must load self or class onto stack, and return value (if any)
         tryCatchBlocks.add(new TryCatchBlockNode(getLabelNode(inmonitor), getLabelNode(normal), getLabelNode(except), null));
         tryCatchBlocks.add(new TryCatchBlockNode(getLabelNode(normal), getLabelNode(normalRetExcept), getLabelNode(normalRetExcept), null));
         tryCatchBlocks.add(new TryCatchBlockNode(getLabelNode(except), getLabelNode(exceptRetNormal), getLabelNode(exceptRetExcept), null));

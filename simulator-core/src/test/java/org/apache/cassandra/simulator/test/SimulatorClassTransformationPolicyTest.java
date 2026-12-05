@@ -25,6 +25,7 @@ import org.junit.jupiter.api.Test;
 import org.apache.cassandra.simulator.asm.ClassTransformationPolicy;
 import org.apache.cassandra.simulator.asm.Flag;
 
+import static org.apache.cassandra.simulator.asm.Flag.DETERMINISTIC;
 import static org.apache.cassandra.simulator.asm.Flag.GLOBAL_METHODS;
 import static org.apache.cassandra.simulator.asm.Flag.HASHCODE;
 import static org.apache.cassandra.simulator.asm.Flag.LOCK_SUPPORT;
@@ -50,7 +51,7 @@ public class SimulatorClassTransformationPolicyTest
     @Test
     void classesUnderPrefixReceiveApplicationTransformations()
     {
-        assertFlags(PREFIX + "Example", MONITORS, GLOBAL_METHODS, LOCK_SUPPORT, NEMESIS);
+        assertFlags(PREFIX + "Example", MONITORS, GLOBAL_METHODS, LOCK_SUPPORT, NEMESIS, SYSTEM_CLOCK);
     }
 
     @Test
@@ -79,22 +80,22 @@ public class SimulatorClassTransformationPolicyTest
     @Test
     void eligibleRootClassReceivesHashCodeInsertion()
     {
-        assertFlags(internalName(HashCodeBase.class), MONITORS, GLOBAL_METHODS, LOCK_SUPPORT, HASHCODE, NEMESIS);
+        assertFlags(internalName(HashCodeBase.class), MONITORS, GLOBAL_METHODS, LOCK_SUPPORT, HASHCODE, NEMESIS, SYSTEM_CLOCK);
     }
 
     @Test
     void subclassInheritsHashCodeInsertionFromInstrumentedParent()
     {
-        assertFlags(internalName(HashCodeChild.class), MONITORS, GLOBAL_METHODS, LOCK_SUPPORT, NEMESIS);
+        assertFlags(internalName(HashCodeChild.class), MONITORS, GLOBAL_METHODS, LOCK_SUPPORT, NEMESIS, SYSTEM_CLOCK);
     }
 
     @Test
     void returnedFlagsAreMutable()
     {
         EnumSet<Flag> flags = policy.configure(PREFIX + "Example");
-        flags.add(SYSTEM_CLOCK);
+        flags.add(DETERMINISTIC);
 
-        assertEquals(EnumSet.of(SYSTEM_CLOCK, MONITORS, GLOBAL_METHODS, LOCK_SUPPORT, NEMESIS), flags);
+        assertEquals(EnumSet.of(DETERMINISTIC, SYSTEM_CLOCK, MONITORS, GLOBAL_METHODS, LOCK_SUPPORT, NEMESIS), flags);
     }
 
     private static String internalName(Class<?> type)
