@@ -10,6 +10,22 @@ task bootstrapJar(type: Jar, dependsOn: compileJava) {
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
 }
 
+// Netty on the boot classpath would shadow whatever Netty a simulated application loads
+task checkBootstrapJarHasNoNetty(dependsOn: bootstrapJar) {
+    def jar = bootstrapJar.archiveFile
+    doLast {
+        if (!zipTree(jar).matching { include 'io/netty/**' }.isEmpty())
+            throw new GradleException("${jar.get().asFile.name} must not contain io/netty/ classes")
+    }
+}
+check.dependsOn checkBootstrapJarHasNoNetty
+
+configurations.compileClasspath.incoming.afterResolve {
+    def netty = it.resolutionResult.allComponents.findAll { it.moduleVersion?.group == 'io.netty' }
+    if (!netty.isEmpty())
+        throw new GradleException("simulator-core must compile without Netty, found ${netty*.moduleVersion}")
+}
+
 test {
     dependsOn bootstrapJar, asmJarTask
     doFirst {
