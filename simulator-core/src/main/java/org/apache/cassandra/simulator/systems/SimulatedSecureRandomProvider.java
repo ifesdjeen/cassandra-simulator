@@ -29,8 +29,10 @@ import org.apache.cassandra.simulator.RandomSource;
 import org.apache.cassandra.simulator.utils.Closeable;
 
 /**
- * JCA provider whose only service is {@link SimulatedSecureRandomSpi}. The JDK is not transformed,
- * so the simulator takes over its randomness by installing this provider ahead of all others.
+ * JCA provider of SecureRandom services drawing from the simulation: {@link SimulatedSecureRandomSpi},
+ * {@link SimulatedDrbgSpi} for DRBG, including parameterised requests, and {@link SimulatedSha1PrngSpi} for
+ * SHA1PRNG, which keeps its contract that a seed set before the first draw replaces the state. The JDK is not
+ * transformed, so the simulator takes over its randomness by installing this provider ahead of all others.
  */
 public class SimulatedSecureRandomProvider extends Provider
 {
@@ -42,14 +44,18 @@ public class SimulatedSecureRandomProvider extends Provider
     // set once the JDK's cached default SecureRandoms are known to be SimulatedSecureRandomSpi
     private static boolean claimed;
 
-    // The JDK's own SecureRandom algorithm names, so asking for one by name also resolves here
+    // The JDK's own SecureRandom algorithm names whose setSeed only supplements entropy, so asking for one
+    // by name also resolves here and ignoring the seed keeps its contract
     private static final List<String> ALIASES = List.of("NativePRNG", "NativePRNGBlocking", "NativePRNGNonBlocking",
-                                                        "DRBG", "SHA1PRNG", "Windows-PRNG");
+                                                        "Windows-PRNG");
 
     public SimulatedSecureRandomProvider()
     {
         super(NAME, "1.0", "SecureRandom drawing from the running Simulator's RandomSource");
+        // first, so new SecureRandom() resolves to it
         putService(new Service(this, "SecureRandom", ALGORITHM, SimulatedSecureRandomSpi.class.getName(), ALIASES, null));
+        putService(new Service(this, "SecureRandom", "DRBG", SimulatedDrbgSpi.class.getName(), null, null));
+        putService(new Service(this, "SecureRandom", "SHA1PRNG", SimulatedSha1PrngSpi.class.getName(), null, null));
     }
 
     /**

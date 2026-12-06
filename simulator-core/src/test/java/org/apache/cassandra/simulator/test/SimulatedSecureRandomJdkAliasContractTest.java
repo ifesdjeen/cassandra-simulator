@@ -19,6 +19,7 @@
 package org.apache.cassandra.simulator.test;
 
 import java.security.DrbgParameters;
+import java.security.GeneralSecurityException;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 
@@ -28,39 +29,40 @@ import org.apache.cassandra.simulator.RandomSource;
 import org.apache.cassandra.simulator.systems.SimulatedSecureRandomProvider;
 import org.apache.cassandra.simulator.utils.Closeable;
 
+import static java.security.DrbgParameters.Capability.NONE;
+import static org.apache.cassandra.simulator.systems.SimulatedSecureRandomProvider.ALGORITHM;
+import static org.apache.cassandra.simulator.systems.SimulatedSecureRandomProvider.NAME;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
- * Repro: SimulatedSecureRandomProvider answers to the JDK's PRNG names but breaks their contracts.
- *
- * Expected: SHA1PRNG instances seeded identically ({1}) before their first draw produce equal bytes; DRBG requested
- * with DrbgParameters comes from SimulatedProvider (or fails with NoSuchAlgorithmException).
- * Actual: SHA1PRNG ignores setSeed and draws different bytes from the shared RandomSource; DRBG with
- * DrbgParameters silently comes from SUN's real, unsimulated DRBG.
- *
- * Failure criterion: the repro passes its bug check when at least one of these assertions fails as described:
- * case 1 fails with arrays not equal, case 2 fails with expected:&lt;SimulatedProvider&gt; but was:&lt;SUN&gt;.
+ * SimulatedProvider answers to the JDK's SHA1PRNG and DRBG names, so it must keep their contracts:
+ * SHA1PRNG seeded before its first draw is deterministic, and DRBG accepts DrbgParameters instead of
+ * leaving parameterised requests to SUN's unsimulated DRBG.
  */
 class SimulatedSecureRandomJdkAliasContractTest
 {
-    // TRIGGER: two SHA1PRNG instances, same setSeed({1}) before first draw
-    // HARNESS: provider installed directly via install(new RandomSource.Default())
-    // ORACLE:  both draws equal (SUN SHA1PRNG contract)
     @Test
-    void sha1prngSeededBeforeFirstDrawIsDeterministic() throws NoSuchAlgorithmException
+    void sha1prngSeededBeforeFirstDrawIsDeterministic() throws GeneralSecurityException
     {
         Closeable c = SimulatedSecureRandomProvider.install(new RandomSource.Default());
         try
         {
             SecureRandom a = SecureRandom.getInstance("SHA1PRNG");
             SecureRandom b = SecureRandom.getInstance("SHA1PRNG");
+            SecureRandom sun = SecureRandom.getInstance("SHA1PRNG", "SUN");
+            assertEquals(NAME, a.getProvider().getName());
             a.setSeed(new byte[]{ 1 });
             b.setSeed(new byte[]{ 1 });
-            byte[] x = new byte[1], y = new byte[1];
+            sun.setSeed(new byte[]{ 1 });
+            byte[] x = new byte[16], y = new byte[16], z = new byte[16];
             a.nextBytes(x);
             b.nextBytes(y);
-            assertArrayEquals(x, y, "SHA1PRNG from " + a.getProvider().getName() + " seeded with {1} before first draw must produce equal bytes");
+            sun.nextBytes(z);
+            assertArrayEquals(x, y, "SHA1PRNG seeded with {1} before first draw must produce equal bytes");
+            assertArrayEquals(z, x, "SHA1PRNG seeded with {1} before first draw must produce SUN's bytes");
         }
         finally
         {
@@ -68,29 +70,56 @@ class SimulatedSecureRandomJdkAliasContractTest
         }
     }
 
-    // TRIGGER: SecureRandom.getInstance("DRBG", DrbgParameters.instantiation(...))
-    // HARNESS: provider installed directly via install(new RandomSource.Default())
-    // ORACLE:  instance comes from SimulatedProvider, or NoSuchAlgorithmException (fails loudly)
     @Test
-    void parameterizedDrbgIsSimulatedOrFailsLoudly()
+    void parameterizedDrbgIsSimulated() throws GeneralSecurityException
     {
         Closeable c = SimulatedSecureRandomProvider.install(new RandomSource.Default());
         try
         {
-            SecureRandom d;
-            try
-            {
-                d = SecureRandom.getInstance("DRBG", DrbgParameters.instantiation(128, DrbgParameters.Capability.NONE, null));
-            }
-            catch (NoSuchAlgorithmException e)
-            {
-                return; // failing loudly is acceptable
-            }
-            assertEquals(SimulatedSecureRandomProvider.NAME, d.getProvider().getName(), "DRBG with DrbgParameters must not silently fall back to an unsimulated provider");
+            SecureRandom d = SecureRandom.getInstance("DRBG", DrbgParameters.instantiation(128, NONE, null));
+            assertEquals(NAME, d.getProvider().getName(), "DRBG with DrbgParameters must not fall back to an unsimulated provider");
+            assertDoesNotThrow(() -> d.nextBytes(new byte[16], DrbgParameters.nextBytes(128, false, null)));
+            assertDoesNotThrow(() -> d.reseed());
         }
         finally
         {
             c.close();
         }
+    }
+
+    @Test
+    void drbgStrengthAboveSunsIsRejected()
+    {
+        Closeable c = SimulatedSecureRandomProvider.install(new RandomSource.Default());
+        try
+        {
+            assertThrows(NoSuchAlgorithmException.class,
+                         () -> SecureRandom.getInstance("DRBG", DrbgParameters.instantiation(512, NONE, null)));
+        }
+        finally
+        {
+            c.close();
+        }
+    }
+
+    @Test
+    void defaultSecureRandomIsSimulatedPrng()
+    {
+        Closeable c = SimulatedSecureRandomProvider.install(new RandomSource.Default());
+        try
+        {
+            assertEquals(ALGORITHM, new SecureRandom().getAlgorithm());
+        }
+        finally
+        {
+            c.close();
+        }
+    }
+
+    @Test
+    void drbgServiceConstructsWithParameters()
+    {
+        assertDoesNotThrow(() -> new SimulatedSecureRandomProvider().getService("SecureRandom", "DRBG")
+                                                                     .newInstance(DrbgParameters.instantiation(128, NONE, null)));
     }
 }

@@ -18,6 +18,7 @@
 
 package org.apache.cassandra.simulator.test;
 
+import java.security.DrbgParameters;
 import java.security.GeneralSecurityException;
 import java.security.KeyPairGenerator;
 import java.security.SecureRandom;
@@ -59,6 +60,7 @@ class SimulatedSecureRandomTest
                 assertSimulated(ALGORITHM, SecureRandom.getInstance(ALGORITHM));
                 assertSimulated("NativePRNG", SecureRandom.getInstance("NativePRNG"));
                 assertSimulated("DRBG", SecureRandom.getInstance("DRBG"));
+                assertSimulated("DRBG with params", SecureRandom.getInstance("DRBG", DrbgParameters.instantiation(128, DrbgParameters.Capability.NONE, null)));
                 assertSimulated("getInstanceStrong()", SecureRandom.getInstanceStrong());
             }
             catch (GeneralSecurityException e)
@@ -73,8 +75,15 @@ class SimulatedSecureRandomTest
     {
         String drawn = drawBytes(42L, null);
         assertEquals(drawn, drawBytes(42L, null), "same seed must draw the same bytes");
+        // only for the names whose setSeed supplements entropy; a seed replaces SHA1PRNG's state
         assertEquals(drawn, drawBytes(42L, new byte[]{ 1, 2, 3 }), "setSeed must not change the bytes");
         assertNotEquals(drawn, drawBytes(43L, null), "the simulation seed must determine the bytes");
+    }
+
+    @Test
+    void sameSeedDrawsSameBytesFromUnseededSha1prngAndParameterisedDrbg()
+    {
+        assertEquals(drawJdkAlgorithmBytes(42L), drawJdkAlgorithmBytes(42L), "same seed must draw the same bytes");
     }
 
     @Test
@@ -135,6 +144,27 @@ class SimulatedSecureRandomTest
             byte[] bytes = new byte[32];
             random.nextBytes(bytes);
             System.setProperty(RESULT_PROPERTY, Base64.getEncoder().encodeToString(bytes));
+        });
+    }
+
+    private static String drawJdkAlgorithmBytes(long seed)
+    {
+        return simulate(seed, () -> {
+            try
+            {
+                SecureRandom sha1prng = SecureRandom.getInstance("SHA1PRNG");
+                SecureRandom drbg = SecureRandom.getInstance("DRBG", DrbgParameters.instantiation(128, DrbgParameters.Capability.NONE, null));
+                byte[] sha1prngBytes = new byte[32], drbgBytes = new byte[32];
+                sha1prng.nextBytes(sha1prngBytes);
+                drbg.nextBytes(drbgBytes, DrbgParameters.nextBytes(128, false, null));
+                System.setProperty(RESULT_PROPERTY, Base64.getEncoder().encodeToString(sha1prngBytes) + ':'
+                                                    + Base64.getEncoder().encodeToString(sha1prng.generateSeed(16)) + ':'
+                                                    + Base64.getEncoder().encodeToString(drbgBytes));
+            }
+            catch (GeneralSecurityException e)
+            {
+                throw new AssertionError(e);
+            }
         });
     }
 
