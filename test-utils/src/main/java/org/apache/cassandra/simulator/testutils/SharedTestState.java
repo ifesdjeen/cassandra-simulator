@@ -20,6 +20,7 @@ package org.apache.cassandra.simulator.testutils;
 
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Shared mutable state for step-by-step simulator tests.
@@ -52,6 +53,9 @@ public class SharedTestState
     public static final AtomicLong value1 = new AtomicLong(0);
     public static final AtomicLong value2 = new AtomicLong(0);
 
+    /** Transfers a thread object from one simulation to a later one. */
+    public static final AtomicReference<Thread> thread = new AtomicReference<>();
+
     /** Reset all counters.  Call from {@code @BeforeEach}. */
     public static void reset()
     {
@@ -61,5 +65,6 @@ public class SharedTestState
         eventCount.set(0);
         value1.set(0);
         value2.set(0);
+        thread.set(null);
     }
 }

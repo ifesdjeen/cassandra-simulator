@@ -31,6 +31,7 @@ import org.apache.cassandra.simulator.Simulator;
 import org.apache.cassandra.simulator.context.IIsolatedExecutor.SerializableRunnable;
 import org.apache.cassandra.simulator.testutils.SharedTestState;
 import org.apache.cassandra.simulator.systems.InterceptibleThread;
+import org.apache.cassandra.simulator.systems.InterceptorOfGlobalMethods;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -66,7 +67,7 @@ public class ExecutorServiceInterceptTest
             CountDownLatch done = new CountDownLatch(1);
 
             new Thread(() -> {
-                isInterceptible.set(Thread.currentThread() instanceof InterceptibleThread);
+                isInterceptible.set(InterceptorOfGlobalMethods.Global.ifIntercepted() != null);
                 done.countDown();
             }, "probe").start();
 

@@ -543,6 +543,8 @@ public class InterceptibleThread extends Thread implements InterceptorOfConseque
     public static void unpark(Thread thread)
     {
         Thread currentThread = Thread.currentThread();
+        if (currentThread instanceof InterceptibleThread)
+            thread = ((InterceptibleThread) currentThread).interceptorOfGlobalMethods.carrierOf(thread);
         if (!(thread instanceof InterceptibleThread) || !(currentThread instanceof InterceptibleThread)
             || !((InterceptibleThread) thread).unpark((InterceptibleThread) currentThread))
             LockSupport.unpark(thread);
