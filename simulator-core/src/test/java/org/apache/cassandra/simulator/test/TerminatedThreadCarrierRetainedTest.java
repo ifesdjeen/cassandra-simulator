@@ -17,7 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  * Expected: once a thread started via startThread() terminates, its Binding no longer holds the carrier
  *           InterceptibleThread (or the entry is released); only `terminated` must remain readable.
  * Actual:   bind() adds an entry per thread to IdentityHashMap `bindings`; runBound() only sets terminated
- *           and clears joiners, so all N entries and carriers stay strongly reachable.
+ *           and clears waiting, so all N entries and carriers stay strongly reachable.
  * Failure criterion: by reflection, the count of Binding entries in `bindings` with carrier != null is 0,
  *           i.e. assertEquals(0, liveCarrierCount). Bug: expected 0 but got N (N=1 here).
  */

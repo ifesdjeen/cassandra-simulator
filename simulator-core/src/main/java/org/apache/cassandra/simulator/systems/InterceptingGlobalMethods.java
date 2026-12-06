@@ -65,7 +65,7 @@ public class InterceptingGlobalMethods extends InterceptingMonitors implements I
     private static class Binding
     {
         final InterceptibleThread carrier;
-        final List<Thread> joiners = new ArrayList<>();
+        final List<Thread> waiting = new ArrayList<>();
         boolean terminated;
 
         Binding(InterceptibleThread carrier)
@@ -130,18 +130,18 @@ public class InterceptingGlobalMethods extends InterceptingMonitors implements I
         }
         finally
         {
-            List<Thread> joiners;
+            List<Thread> waiting;
             synchronized (this)
             {
                 running.remove(carrier);
                 Binding binding = bindings.remove(thread);
                 binding.terminated = true;
-                joiners = new ArrayList<>(binding.joiners);
-                binding.joiners.clear();
+                waiting = new ArrayList<>(binding.waiting);
+                binding.waiting.clear();
                 terminated.add(thread);
             }
-            for (Thread joiner : joiners)
-                InterceptibleThread.unpark(joiner);
+            for (Thread waiter : waiting)
+                InterceptibleThread.unpark(waiter);
         }
     }
 
@@ -189,8 +189,8 @@ public class InterceptingGlobalMethods extends InterceptingMonitors implements I
                 {
                     if (binding.terminated)
                         return;
-                    if (!binding.joiners.contains(joiner))
-                        binding.joiners.add(joiner);
+                    if (!binding.waiting.contains(joiner))
+                        binding.waiting.add(joiner);
                 }
 
                 if (Thread.interrupted())
@@ -211,7 +211,7 @@ public class InterceptingGlobalMethods extends InterceptingMonitors implements I
         }
         finally
         {
-            synchronized (this) { binding.joiners.remove(joiner); }
+            synchronized (this) { binding.waiting.remove(joiner); }
         }
     }
 
