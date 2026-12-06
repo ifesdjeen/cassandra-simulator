@@ -18,18 +18,27 @@
 
 package org.apache.cassandra.simulator.systems;
 
+import java.security.GeneralSecurityException;
+import java.security.SecureRandom;
 import java.security.SecureRandomSpi;
+import java.util.Random;
 
 import org.apache.cassandra.simulator.RandomSource;
 
 /**
- * SecureRandom engine drawing every byte from the running Simulator's RandomSource, so randomness
+ * SecureRandom engine drawing from the running Simulator's RandomSource on simulated threads, so randomness
  * drawn inside the untransformed JDK (TLS, key generation) depends only on the simulation seed.
+ *
+ * The JDK caches default SecureRandom instances for the life of the JVM, so an instance outlives the
+ * simulation it was created in. Each draw is therefore routed by its caller: only an intercepting
+ * InterceptibleThread outside deterministic evaluation draws from the simulation's RandomSource, and does
+ * so in the order the simulation schedules it. Every other caller, during a simulation or after it, gets
+ * real randomness from SUN's NativePRNG, so it neither shifts the seed's replay nor fails.
  */
 public class SimulatedSecureRandomSpi extends SecureRandomSpi
 {
-    // Read on every draw rather than captured at construction: the JDK caches default SecureRandom
-    // instances for the life of the JVM, so one created in an earlier simulation must use the current one
+    // Read on every draw rather than captured at construction, so an instance created in an earlier
+    // simulation uses the current one; null while no Simulator runs, which is an error on a simulated thread
     static volatile RandomSource random;
 
     @Override
@@ -41,6 +50,41 @@ public class SimulatedSecureRandomSpi extends SecureRandomSpi
     @Override
     protected void engineNextBytes(byte[] bytes)
     {
+        fill(bytes);
+    }
+
+    @Override
+    protected byte[] engineGenerateSeed(int numBytes)
+    {
+        return draw(numBytes);
+    }
+
+    static byte[] draw(int numBytes)
+    {
+        if (!isSimulated(Thread.currentThread()))
+            return Real.INSTANCE.generateSeed(numBytes);
+
+        byte[] bytes = new byte[numBytes];
+        fill(bytes);
+        return bytes;
+    }
+
+    static void fill(byte[] bytes)
+    {
+        Thread current = Thread.currentThread();
+        if (!isSimulated(current))
+        {
+            Real.INSTANCE.nextBytes(bytes);
+            return;
+        }
+
+        if (((InterceptibleThread) current).isEvaluationDeterministic())
+        {
+            // must not perturb the shared RandomSource; deterministic like InterceptingGlobalMethods.randomSeed
+            new Random(current.getName().hashCode()).nextBytes(bytes);
+            return;
+        }
+
         RandomSource random = SimulatedSecureRandomSpi.random;
         if (random == null)
             throw new IllegalStateException(SimulatedSecureRandomProvider.ALGORITHM + " used outside a running Simulator");
@@ -49,11 +93,28 @@ public class SimulatedSecureRandomSpi extends SecureRandomSpi
             bytes[i] = (byte) random.uniform(0, 256);
     }
 
-    @Override
-    protected byte[] engineGenerateSeed(int numBytes)
+    private static boolean isSimulated(Thread thread)
     {
-        byte[] seed = new byte[numBytes];
-        engineNextBytes(seed);
-        return seed;
+        return thread instanceof InterceptibleThread && ((InterceptibleThread) thread).isIntercepting();
+    }
+
+    // Created on first use by a caller the simulation does not schedule
+    private static final class Real
+    {
+        static final SecureRandom INSTANCE = create();
+
+        private static SecureRandom create()
+        {
+            try
+            {
+                // name the provider: NativePRNG alone resolves to SimulatedProvider while it is installed.
+                // Not DRBG: its first seeding calls new Random(), which a running Simulator rejects off its threads
+                return SecureRandom.getInstance("NativePRNG", "SUN");
+            }
+            catch (GeneralSecurityException e)
+            {
+                throw new IllegalStateException(e);
+            }
+        }
     }
 }

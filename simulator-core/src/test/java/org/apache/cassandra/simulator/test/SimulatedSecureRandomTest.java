@@ -22,22 +22,26 @@ import java.security.GeneralSecurityException;
 import java.security.KeyPairGenerator;
 import java.security.SecureRandom;
 import java.security.Security;
+import java.util.Arrays;
 import java.util.Base64;
 import javax.crypto.KeyGenerator;
 
 import org.junit.jupiter.api.Test;
 
+import org.apache.cassandra.simulator.RandomSource;
 import org.apache.cassandra.simulator.Simulator;
 import org.apache.cassandra.simulator.context.IIsolatedExecutor.SerializableRunnable;
 import org.apache.cassandra.simulator.systems.SimulatedSecureRandomProvider;
+import org.apache.cassandra.simulator.utils.Closeable;
 
 import static org.apache.cassandra.simulator.systems.SimulatedSecureRandomProvider.ALGORITHM;
 import static org.apache.cassandra.simulator.systems.SimulatedSecureRandomProvider.NAME;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class SimulatedSecureRandomTest
 {
@@ -80,11 +84,27 @@ class SimulatedSecureRandomTest
     }
 
     @Test
-    void drawingOutsideRunningSimulatorThrows() throws GeneralSecurityException
+    void drawingOutsideRunningSimulatorUsesRealRandomness() throws GeneralSecurityException
     {
         SecureRandom random = SecureRandom.getInstance(ALGORITHM, new SimulatedSecureRandomProvider());
-        assertThrows(IllegalStateException.class, () -> random.nextBytes(new byte[1]));
-        assertThrows(IllegalStateException.class, () -> random.generateSeed(1));
+        byte[] first = new byte[32], second = new byte[32];
+        random.nextBytes(first);
+        random.nextBytes(second);
+        assertFalse(Arrays.equals(first, second), "draws outside a simulation must be random");
+        assertEquals(16, random.generateSeed(16).length);
+    }
+
+    @Test
+    void instanceCreatedInsideSimulationKeepsWorkingAfterClose()
+    {
+        SecureRandom cached;
+        try (Closeable ignore = SimulatedSecureRandomProvider.install(new RandomSource.Default()))
+        {
+            cached = new SecureRandom();
+            assertEquals(NAME, cached.getProvider().getName());
+        }
+        assertDoesNotThrow(() -> cached.nextBytes(new byte[16]));
+        assertEquals(4, cached.generateSeed(4).length);
     }
 
     @Test
