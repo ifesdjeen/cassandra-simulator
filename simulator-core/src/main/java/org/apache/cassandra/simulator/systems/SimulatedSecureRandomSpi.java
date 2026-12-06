@@ -22,6 +22,7 @@ import java.security.GeneralSecurityException;
 import java.security.SecureRandom;
 import java.security.SecureRandomSpi;
 import java.util.Random;
+import java.util.concurrent.atomic.AtomicLong;
 
 import org.apache.cassandra.simulator.RandomSource;
 
@@ -34,12 +35,18 @@ import org.apache.cassandra.simulator.RandomSource;
  * InterceptibleThread outside deterministic evaluation draws from the simulation's RandomSource, and does
  * so in the order the simulation schedules it. Every other caller, during a simulation or after it, gets
  * real randomness from SUN's NativePRNG, so it neither shifts the seed's replay nor fails.
+ *
+ * Those caches must be first filled while SimulatedProvider is installed, which
+ * SimulatedSecureRandomProvider.install enforces; an instance cached earlier never reaches this class.
  */
 public class SimulatedSecureRandomSpi extends SecureRandomSpi
 {
     // Read on every draw rather than captured at construction, so an instance created in an earlier
     // simulation uses the current one; null while no Simulator runs, which is an error on a simulated thread
     static volatile RandomSource random;
+
+    // Counts every draw however it is routed, so install can tell whether a JDK cache reaches this class
+    static final AtomicLong draws = new AtomicLong();
 
     @Override
     protected void engineSetSeed(byte[] seed)
@@ -50,12 +57,14 @@ public class SimulatedSecureRandomSpi extends SecureRandomSpi
     @Override
     protected void engineNextBytes(byte[] bytes)
     {
+        draws.incrementAndGet();
         fill(bytes);
     }
 
     @Override
     protected byte[] engineGenerateSeed(int numBytes)
     {
+        draws.incrementAndGet();
         return draw(numBytes);
     }
 

@@ -18,9 +18,12 @@
 
 package org.apache.cassandra.simulator.systems;
 
+import java.security.KeyPairGenerator;
 import java.security.Provider;
 import java.security.Security;
 import java.util.List;
+import java.util.concurrent.Callable;
+import javax.crypto.KeyGenerator;
 
 import org.apache.cassandra.simulator.RandomSource;
 import org.apache.cassandra.simulator.utils.Closeable;
@@ -36,6 +39,9 @@ public class SimulatedSecureRandomProvider extends Provider
 
     private static final String STRONG_ALGORITHMS = "securerandom.strongAlgorithms";
 
+    // set once the JDK's cached default SecureRandoms are known to be SimulatedSecureRandomSpi
+    private static boolean claimed;
+
     // The JDK's own SecureRandom algorithm names, so asking for one by name also resolves here
     private static final List<String> ALIASES = List.of("NativePRNG", "NativePRNGBlocking", "NativePRNGNonBlocking",
                                                         "DRBG", "SHA1PRNG", "Windows-PRNG");
@@ -49,6 +55,9 @@ public class SimulatedSecureRandomProvider extends Provider
     /**
      * Make every SecureRandom the JDK hands out, including getInstanceStrong(), draw from the given
      * RandomSource until the returned Closeable removes the provider and restores the strong algorithms.
+     *
+     * The JDK's JVM-lifetime caches of default SecureRandoms must first be filled while this provider is
+     * installed; install fills them, and throws, leaving nothing installed, if they were filled before.
      */
     public static Closeable install(RandomSource random)
     {
@@ -57,9 +66,7 @@ public class SimulatedSecureRandomProvider extends Provider
 
         // null if the security config does not define it
         String strongAlgorithms = Security.getProperty(STRONG_ALGORITHMS);
-        Security.setProperty(STRONG_ALGORITHMS, ALGORITHM + ':' + NAME);
-        SimulatedSecureRandomSpi.random = random;
-        return () -> {
+        Closeable uninstall = () -> {
             SimulatedSecureRandomSpi.random = null;
             try
             {
@@ -72,5 +79,61 @@ public class SimulatedSecureRandomProvider extends Provider
             }
             assert Security.getProvider(NAME) == null : NAME + " still installed after close";
         };
+
+        try
+        {
+            Security.setProperty(STRONG_ALGORITHMS, ALGORITHM + ':' + NAME);
+            claimJdkCachedSecureRandoms();
+        }
+        catch (Throwable t)
+        {
+            uninstall.close();
+            throw t;
+        }
+        SimulatedSecureRandomSpi.random = random;
+        return uninstall;
+    }
+
+    /**
+     * The JDK keeps default SecureRandoms in JVM-lifetime caches that ignore later provider changes:
+     * SunJCE.getRandom() (SunJCE KeyGenerators/ciphers) and JCAUtil.getSecureRandom() (EC/RSA/DSA/XDH/EdDSA
+     * KeyPairGenerators). Drive one default-randomness consumer of each. If the cache is empty this fills it
+     * with SimulatedSecureRandomSpi; if the SPI is never reached, the cache was filled before the first
+     * Simulator with an OS-seeded instance that would silently break replay.
+     */
+    private static void claimJdkCachedSecureRandoms()
+    {
+        if (claimed)
+            return;
+
+        // explicit providers target exactly these caches; no init() call, because
+        // KeyPairGenerator.initialize(int) would use JCAUtil.getDefSecureRandom() instead
+        claim("SunJCE.getRandom() (AES KeyGenerator)", "SunJCE", () -> KeyGenerator.getInstance("AES", "SunJCE").generateKey());
+        claim("JCAUtil.getSecureRandom() (EC KeyPairGenerator)", "SunEC", () -> KeyPairGenerator.getInstance("EC", "SunEC").generateKeyPair());
+        // the caches are never reassigned
+        claimed = true;
+    }
+
+    private static void claim(String cache, String provider, Callable<?> consumer)
+    {
+        // a security config without the provider cannot fill this cache through it
+        if (Security.getProvider(provider) == null)
+            return;
+
+        // the calling thread is not simulated, so the SPI serves it real bytes and the simulation's draws are untouched
+        long draws = SimulatedSecureRandomSpi.draws.get();
+        try
+        {
+            consumer.call();
+        }
+        catch (Exception e)
+        {
+            throw new IllegalStateException("Could not drive " + cache, e);
+        }
+
+        if (SimulatedSecureRandomSpi.draws.get() == draws)
+            throw new IllegalStateException("The JDK cached a non-simulated SecureRandom in " + cache
+                                            + " before the first Simulator was opened in this JVM, so key generation would draw OS entropy and"
+                                            + " seeds would not replay. Run no JDK crypto before the first Simulator, or use a fresh JVM.");
     }
 }

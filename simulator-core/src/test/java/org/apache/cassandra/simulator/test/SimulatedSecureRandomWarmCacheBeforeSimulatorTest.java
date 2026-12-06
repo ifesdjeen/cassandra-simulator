@@ -19,48 +19,39 @@
 package org.apache.cassandra.simulator.test;
 
 import java.security.GeneralSecurityException;
-import java.util.Base64;
-import javax.crypto.KeyGenerator;
+import java.security.KeyPairGenerator;
+import java.security.Security;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import org.apache.cassandra.simulator.Simulator;
-import org.apache.cassandra.simulator.context.IIsolatedExecutor.SerializableRunnable;
+import org.apache.cassandra.simulator.systems.SimulatedSecureRandomProvider;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Repro: a default SecureRandom cached by the JDK (sun.security.jca.JCAUtil) before the first Simulator
- * is not replaced by SimulatedSecureRandomProvider.install, so KeyGenerator inside simulations keeps
- * drawing OS entropy and two seed-42 runs produce different keys.
+ * The EC twin of SimulatedSecureRandomPreWarmedJdkCachesTest: one EC key pair generated outside any Simulator
+ * fills JCAUtil.getSecureRandom() with an OS-seeded instance that install cannot replace, so the Simulator must
+ * refuse to start, leaving nothing installed.
  *
- * Must run in a fresh JVM where no Simulator has been built yet: run this class alone.
+ * Must run in a fresh JVM: the pre-warmed cache makes every later Simulator in the JVM refuse to start.
  */
+@Tag("fresh-jvm")
 class SimulatedSecureRandomWarmCacheBeforeSimulatorTest
 {
-    private static final String RESULT_PROPERTY = SimulatedSecureRandomWarmCacheBeforeSimulatorTest.class.getName() + ".result";
-
     @Test
-    void sameSeedGeneratesSameKeysAfterCacheWarmedBeforeFirstSimulator() throws GeneralSecurityException
+    void simulatorRefusesToStartWhenJdkCacheFilledBeforeInstall() throws GeneralSecurityException
     {
-        // TRIGGER: fill JCAUtil's cached default SecureRandom outside any Simulator
-        KeyGenerator.getInstance("AES").generateKey();
-        // HARNESS + ORACLE: same seed => same key bytes
-        assertEquals(generateKey(42L), generateKey(42L), "same seed must generate the same keys");
-    }
+        String strong = Security.getProperty("securerandom.strongAlgorithms");
+        KeyPairGenerator.getInstance("EC").generateKeyPair(); // TRIGGER: fills JCAUtil.getSecureRandom() outside any Simulator
 
-    private static String generateKey(long seed)
-    {
-        Simulator.simulate(seed, "org/apache/cassandra/simulator/test/", (SerializableRunnable) () -> {
-            try
-            {
-                System.setProperty(RESULT_PROPERTY, Base64.getEncoder().encodeToString(KeyGenerator.getInstance("AES").generateKey().getEncoded()));
-            }
-            catch (GeneralSecurityException e)
-            {
-                throw new AssertionError(e);
-            }
-        });
-        return System.getProperty(RESULT_PROPERTY);
+        IllegalStateException e = assertThrows(IllegalStateException.class, () -> new Simulator(42L, "org/apache/cassandra/simulator/test/"));
+        assertTrue(e.getMessage().contains("JCAUtil.getSecureRandom()"), e.getMessage());
+        assertNull(Security.getProvider(SimulatedSecureRandomProvider.NAME));
+        assertEquals(strong, Security.getProperty("securerandom.strongAlgorithms"));
     }
 }

@@ -201,6 +201,10 @@ public class Simulator implements AutoCloseable
         rnd.reset(seed);
         this.random = rnd;
 
+        // The JDK draws randomness (TLS, key generation) in untransformed code, so take it over at the provider level;
+        // first, so a refused install leaves no other global state behind
+        this.secureRandomCloseable = SimulatedSecureRandomProvider.install(random);
+
         // Zero-drift time configuration for deterministic tests
         LongRange zeroDrift = new LongRange(0L, 0L);
         // Disable discontinuities by returning a very large period
@@ -230,9 +234,6 @@ public class Simulator implements AutoCloseable
         // Wire the global static interceptor so instrumented code finds our methods
         AtomicInteger idCounter = new AtomicInteger(1);
         InterceptorOfGlobalMethods.Global.unsafeSet(globalMethods, idCounter::getAndIncrement);
-
-        // The JDK draws randomness (TLS, key generation) in untransformed code, so take it over at the provider level
-        this.secureRandomCloseable = SimulatedSecureRandomProvider.install(random);
 
         // Create the execution coordinator
         this.simulatedExecution = new SimulatedExecution();
