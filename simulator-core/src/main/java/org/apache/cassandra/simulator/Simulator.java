@@ -58,6 +58,7 @@ import org.apache.cassandra.simulator.systems.InterceptorOfGlobalMethods;
 import org.apache.cassandra.simulator.systems.SimulatedAction;
 import org.apache.cassandra.simulator.systems.SimulatedActionTask;
 import org.apache.cassandra.simulator.systems.SimulatedExecution;
+import org.apache.cassandra.simulator.systems.SimulatedSecureRandomProvider;
 import org.apache.cassandra.simulator.systems.SimulatedTime;
 import org.apache.cassandra.simulator.utils.KindOfSequence;
 import org.apache.cassandra.simulator.utils.LongRange;
@@ -102,6 +103,7 @@ public class Simulator implements AutoCloseable
     private final RandomSource random;
     private final SimulatedTime simulatedTime;
     private final Closeable simulatedTimeCloseable;
+    private final Closeable secureRandomCloseable;
     private final InterceptingGlobalMethods globalMethods;
     private final SimulatedExecution simulatedExecution;
     private final InterceptingExecutorFactory executorFactory;
@@ -228,6 +230,9 @@ public class Simulator implements AutoCloseable
         // Wire the global static interceptor so instrumented code finds our methods
         AtomicInteger idCounter = new AtomicInteger(1);
         InterceptorOfGlobalMethods.Global.unsafeSet(globalMethods, idCounter::getAndIncrement);
+
+        // The JDK draws randomness (TLS, key generation) in untransformed code, so take it over at the provider level
+        this.secureRandomCloseable = SimulatedSecureRandomProvider.install(random);
 
         // Create the execution coordinator
         this.simulatedExecution = new SimulatedExecution();
@@ -860,6 +865,7 @@ public class Simulator implements AutoCloseable
         executorFactory.close();
         globalMethods.close();
         simulatedTimeCloseable.close();
+        secureRandomCloseable.close();
         InterceptorOfGlobalMethods.Global.unsafeReset();
 
         Throwable failure = firstUncaught.get();
