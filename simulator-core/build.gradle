@@ -26,7 +26,7 @@ configurations.compileClasspath.incoming.afterResolve {
         throw new GradleException("simulator-core must compile without Netty, found ${netty*.moduleVersion}")
 }
 
-test {
+tasks.withType(Test).configureEach {
     dependsOn bootstrapJar, asmJarTask
     doFirst {
         jvmArgs "-javaagent:${asmJarTask.get().archiveFile.get().asFile}"
@@ -34,6 +34,22 @@ test {
     }
     jvmArgs '-ea'
 }
+
+test {
+    useJUnitPlatform { excludeTags 'fresh-jvm' }
+}
+
+// Tests tagged fresh-jvm need JVM-lifetime JDK caches (default SecureRandoms and the like) still empty, so each class gets its own JVM
+task freshJvmTest(type: Test) {
+    description = 'Runs the tests tagged fresh-jvm, each class in its own JVM.'
+    group = 'verification'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform { includeTags 'fresh-jvm' }
+    jvmArgs '--add-opens', 'java.base/java.lang=ALL-UNNAMED'
+    forkEvery = 1
+}
+check.dependsOn freshJvmTest
 
 dependencies {
     implementation project(':simulator-context')

@@ -58,6 +58,7 @@ import org.apache.cassandra.simulator.systems.InterceptorOfGlobalMethods;
 import org.apache.cassandra.simulator.systems.SimulatedAction;
 import org.apache.cassandra.simulator.systems.SimulatedActionTask;
 import org.apache.cassandra.simulator.systems.SimulatedExecution;
+import org.apache.cassandra.simulator.systems.SimulatedSecureRandomProvider;
 import org.apache.cassandra.simulator.systems.SimulatedTime;
 import org.apache.cassandra.simulator.utils.KindOfSequence;
 import org.apache.cassandra.simulator.utils.LongRange;
@@ -102,6 +103,7 @@ public class Simulator implements AutoCloseable
     private final RandomSource random;
     private final SimulatedTime simulatedTime;
     private final Closeable simulatedTimeCloseable;
+    private final Closeable secureRandomCloseable;
     private final InterceptingGlobalMethods globalMethods;
     private final SimulatedExecution simulatedExecution;
     private final InterceptingExecutorFactory executorFactory;
@@ -198,6 +200,10 @@ public class Simulator implements AutoCloseable
         RandomSource.Default rnd = new RandomSource.Default();
         rnd.reset(seed);
         this.random = rnd;
+
+        // The JDK draws randomness (TLS, key generation) in untransformed code, so take it over at the provider level;
+        // first, so a refused install leaves no other global state behind
+        this.secureRandomCloseable = SimulatedSecureRandomProvider.install(random);
 
         // Zero-drift time configuration for deterministic tests
         LongRange zeroDrift = new LongRange(0L, 0L);
@@ -860,6 +866,7 @@ public class Simulator implements AutoCloseable
         executorFactory.close();
         globalMethods.close();
         simulatedTimeCloseable.close();
+        secureRandomCloseable.close();
         InterceptorOfGlobalMethods.Global.unsafeReset();
 
         Throwable failure = firstUncaught.get();
