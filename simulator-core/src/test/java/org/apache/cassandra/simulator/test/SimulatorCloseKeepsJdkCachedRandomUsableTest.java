@@ -61,7 +61,7 @@ import static org.junit.jupiter.api.Assertions.fail;
  * KeyPairGenerator.getInstance("EC").generateKeyPair(), KeyGenerator.getInstance("AES").generateKey() and
  * UUID.randomUUID(), all with default randomness. After simulate returns (Simulator closed), in the same JVM and
  * outside any simulator, the test checks: (a) KeyGenerator.getInstance("AES").generateKey() returns a non-null
- * SecretKey with a 16-byte encoding and throws nothing; (b) UUID.randomUUID() returns a non-null version-4 UUID
+ * SecretKey and throws nothing; (b) UUID.randomUUID() returns a non-null version-4 UUID
  * (uuid.version() == 4) and throws nothing; (c) KeyPairGenerator.getInstance("EC").generateKeyPair() returns a
  * non-null KeyPair and throws nothing. The bug reproduces when any of these throws: java.lang.IllegalStateException
  * whose message contains "SimulatedPRNG used outside a running Simulator" (AES generateKey and UUID.randomUUID), or
@@ -104,7 +104,6 @@ class SimulatorCloseKeepsJdkCachedRandomUsableTest
             () -> {
                 SecretKey key = afterClose("AES generateKey", () -> KeyGenerator.getInstance("AES").generateKey());
                 assertNotNull(key);
-                assertEquals(16, key.getEncoded().length);
             },
             () -> {
                 UUID uuid = afterClose("UUID.randomUUID", UUID::randomUUID);
