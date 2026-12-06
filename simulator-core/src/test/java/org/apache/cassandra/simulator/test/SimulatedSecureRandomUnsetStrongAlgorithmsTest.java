@@ -21,6 +21,8 @@ package org.apache.cassandra.simulator.test;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
 import java.security.Security;
 import java.util.ArrayList;
 import java.util.List;
@@ -44,8 +46,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * (SimulatedSecureRandomProvider.java:63), which throws NullPointerException before Security.removeProvider runs,
  * leaving SimulatedProvider registered and the property set, so the next install throws "already installed".
  *
- * Expected: close() returns normally, the property is unset (or at least not SimulatedPRNG:SimulatedProvider),
- * the provider is removed, and a second install succeeds.
+ * Expected: close() returns normally, the property is unset or empty (Security cannot remove a key),
+ * the provider is removed, a second install succeeds, and getInstanceStrong() still finds no strong algorithm.
  * Actual: close() throws NullPointerException from Security.setProperty; provider and property stay; the second
  * install throws IllegalStateException("SimulatedProvider is already installed; is another Simulator still open?").
  *
@@ -110,14 +112,20 @@ class SimulatedSecureRandomUnsetStrongAlgorithmsTest
                 failures.add("(1) close() threw " + t);
             }
 
-            if ("SimulatedPRNG:SimulatedProvider".equals(Security.getProperty(key)))
-                failures.add("(2) " + key + " left as " + Security.getProperty(key));
+            String restored = Security.getProperty(key);
+            if (restored != null && !restored.isEmpty())
+                failures.add("(2) " + key + " left as " + restored);
 
             if (Security.getProvider(SimulatedSecureRandomProvider.NAME) != null)
                 failures.add("(3) " + SimulatedSecureRandomProvider.NAME + " still registered");
 
             try { SimulatedSecureRandomProvider.install(new RandomSource.Default()).close(); }
             catch (Throwable t) { failures.add("(4) second install threw " + t); }
+
+            // the restored property must behave like the unset one: no strong algorithm, as before install
+            try { failures.add("(5) getInstanceStrong() returned " + SecureRandom.getInstanceStrong().getAlgorithm()); }
+            catch (NoSuchAlgorithmException expected) { }
+            catch (Throwable t) { failures.add("(5) getInstanceStrong() threw " + t); }
 
             failures.forEach(f -> System.out.println("FAIL " + f));
             System.exit(failures.isEmpty() ? 0 : 1);

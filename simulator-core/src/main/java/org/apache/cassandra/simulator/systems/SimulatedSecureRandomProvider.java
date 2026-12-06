@@ -55,13 +55,22 @@ public class SimulatedSecureRandomProvider extends Provider
         if (Security.insertProviderAt(new SimulatedSecureRandomProvider(), 1) == -1)
             throw new IllegalStateException(NAME + " is already installed; is another Simulator still open?");
 
+        // null if the security config does not define it
         String strongAlgorithms = Security.getProperty(STRONG_ALGORITHMS);
         Security.setProperty(STRONG_ALGORITHMS, ALGORITHM + ':' + NAME);
         SimulatedSecureRandomSpi.random = random;
         return () -> {
             SimulatedSecureRandomSpi.random = null;
-            Security.setProperty(STRONG_ALGORITHMS, strongAlgorithms);
-            Security.removeProvider(NAME);
+            try
+            {
+                // Security has no remove and rejects null; getInstanceStrong() treats "" exactly like an absent property
+                Security.setProperty(STRONG_ALGORITHMS, strongAlgorithms == null ? "" : strongAlgorithms);
+            }
+            finally
+            {
+                Security.removeProvider(NAME);
+            }
+            assert Security.getProvider(NAME) == null : NAME + " still installed after close";
         };
     }
 }
